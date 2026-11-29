@@ -2,16 +2,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ApiHealthMonitorModal } from "../components/modals/ApiHealthMonitorModal";
-import {
-  ApiHealthStatus,
-  EmergencyMaintenanceState,
-} from "../models/governance.model";
+import { EmergencyMaintenanceState } from "../models/governance.model";
 import { EventRecord } from "../models/event.model";
 import { UserAccount } from "../models/user.model";
 import { getEmergencyMaintenanceState } from "../repositories/governance.repository";
 import { fetchAllFromSupabase } from "../repositories/user.repository";
-import { checkAllApisHealth } from "../services/governance.service";
 import { FirstAccessPasswordTab } from "../tabs/auth/FirstAccessPasswordTab";
 import { ForgotPasswordTab } from "../tabs/auth/ForgotPasswordTab";
 import { LoginTab } from "../tabs/auth/LoginTab";
@@ -41,10 +36,6 @@ export default function PublicAuthPortalOrchestrator() {
   const [resetEmailParam, setResetEmailParam] = useState("");
   const [resetTokenParam, setResetTokenParam] = useState("");
 
-  const [isApiModalOpen, setIsApiModalOpen] = useState(false);
-  const [isCheckingApis, setIsCheckingApis] = useState(false);
-  const [apiStatuses, setApiStatuses] = useState<ApiHealthStatus[]>([]);
-
   const loadInitialData = useCallback(async () => {
     const dataset = await fetchAllFromSupabase();
     setUsers(dataset.users);
@@ -63,28 +54,13 @@ export default function PublicAuthPortalOrchestrator() {
     }
   }, []);
 
-  const refreshApisHealth = useCallback(async () => {
-    setIsCheckingApis(true);
-    try {
-      const results = await checkAllApisHealth();
-      setApiStatuses(results);
-    } finally {
-      setIsCheckingApis(false);
-    }
-  }, []);
-
   useEffect(() => {
     loadInitialData();
-    refreshApisHealth();
-  }, [loadInitialData, refreshApisHealth]);
-
-  const onlineApiCount = apiStatuses.filter(
-    (api) => api.status === "ONLINE"
-  ).length;
+  }, [loadInitialData]);
 
   return (
     <div className="min-h-screen bg-[#0A0E17] text-slate-100 flex flex-col">
-      {/* Modular Public Header Container (Cards #1, #29, #43, #50) */}
+      {/* Modular Public Header Container (Cards #1, #29, #50) */}
       <header className="bg-[#111726]/95 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -101,19 +77,6 @@ export default function PublicAuthPortalOrchestrator() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              refreshApisHealth();
-              setIsApiModalOpen(true);
-            }}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 flex items-center gap-2"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>
-              Status APIs ({onlineApiCount}/{apiStatuses.length || 4} Online)
-            </span>
-          </button>
         </div>
 
         {/* Navigation Bar with "Agende seu evento" separated on the left (Card #29) */}
@@ -210,13 +173,6 @@ export default function PublicAuthPortalOrchestrator() {
         )}
       </main>
 
-      <ApiHealthMonitorModal
-        isOpen={isApiModalOpen}
-        isLoading={isCheckingApis}
-        apiStatuses={apiStatuses}
-        onRefresh={refreshApisHealth}
-        onClose={() => setIsApiModalOpen(false)}
-      />
     </div>
   );
 }

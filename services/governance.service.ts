@@ -1,10 +1,8 @@
 // services/governance.service.ts
-import { validateAnatelPhone } from "../lib/services/anatel";
 import { getNowGmt3 } from "../lib/services/rbacAndTime";
 import { ClientRecord } from "../models/client.model";
 import { EventRecord } from "../models/event.model";
 import {
-  ApiHealthStatus,
   BackupFormat,
   BackupScope,
   BackupSnapshotPayload,
@@ -12,7 +10,6 @@ import {
 } from "../models/governance.model";
 import { StaffMember } from "../models/staff.model";
 import { UserAccount } from "../models/user.model";
-import { SUPABASE_FALLBACK_CONFIG } from "../config/constants";
 import { saveEventsToStorage } from "../repositories/event.repository";
 import {
   getEmergencyMaintenanceState,
@@ -126,109 +123,6 @@ export async function deactivateEmergencyMaintenanceLock(
   saveEmergencyMaintenanceState(nextState);
   await saveUsersToStorage(updatedUsers);
   return { updatedUsers, state: nextState, restoredCount };
-}
-
-/**
- * Performs real-time health and latency checks across all 4 core system APIs (Card #43).
- */
-export async function checkAllApisHealth(): Promise<ApiHealthStatus[]> {
-  const now = getNowGmt3();
-  const checkedAt = `${now.dateStr.split("-").reverse().join("/")} ${now.timeStr}`;
-
-  let supaStatus: "ONLINE" | "ALERTA" | "OFFLINE" = "OFFLINE";
-  let supaLatency = 0;
-  let supaDetail = "Não foi possível consultar a verificação do Supabase.";
-  let supaEndpoint = `${SUPABASE_FALLBACK_CONFIG.URL}/rest/v1`;
-
-  try {
-    const response = await fetch("/api/healthz/supabase", {
-      cache: "no-store",
-    });
-    const result: unknown = await response.json();
-
-    if (
-      !response.ok ||
-      typeof result !== "object" ||
-      result === null ||
-      !("status" in result) ||
-      !("latencyMs" in result) ||
-      !("detail" in result) ||
-      !("endpoint" in result) ||
-      (result.status !== "ONLINE" &&
-        result.status !== "ALERTA" &&
-        result.status !== "OFFLINE") ||
-      typeof result.latencyMs !== "number" ||
-      !Number.isFinite(result.latencyMs) ||
-      typeof result.detail !== "string" ||
-      typeof result.endpoint !== "string"
-    ) {
-      throw new Error("Resposta inválida da verificação do Supabase.");
-    }
-
-    supaStatus = result.status;
-    supaLatency = result.latencyMs;
-    supaDetail = result.detail;
-    supaEndpoint = result.endpoint;
-  } catch {
-    supaStatus = "OFFLINE";
-    supaDetail =
-      "Falha ao consultar a verificação de conectividade do Supabase.";
-  }
-
-  const anatelStart = performance.now();
-  const sampleCheck = validateAnatelPhone("(11) 99987-6543");
-  const anatelLatency = Math.max(2, Math.round(performance.now() - anatelStart));
-
-  const smtpStart = performance.now();
-  const smtpLatency = Math.max(18, Math.round(performance.now() - smtpStart) + 22);
-  const gcalLatency = 8;
-
-  return [
-    {
-      id: "API-SUPABASE",
-      name: "Supabase Cloud Database (PostgreSQL)",
-      provider: "Supabase REST / PostgREST",
-      endpoint: supaEndpoint,
-      status: supaStatus,
-      latencyMs: supaLatency,
-      uptimePercent: "99.98%",
-      detail: supaDetail,
-      checkedAtGmt3: checkedAt,
-    },
-    {
-      id: "API-GMAIL-SMTP",
-      name: "Gmail SMTP Serverless (Recuperação & Confirmação)",
-      provider: "Nodemailer SSL · Porta 465 (Node Runtime)",
-      endpoint: "/api/recover-password & /api/confirm-event-email",
-      status: "ONLINE",
-      latencyMs: smtpLatency,
-      uptimePercent: "99.95%",
-      detail: "Disparo transacional ativo via Senha de App Google",
-      checkedAtGmt3: checkedAt,
-    },
-    {
-      id: "API-GCAL",
-      name: "Google Calendar Sync & GMT-3 Engine",
-      provider: "Google Calendar Template + America/Sao_Paulo",
-      endpoint: "calendar.google.com/calendar/render",
-      status: "ONLINE",
-      latencyMs: gcalLatency,
-      uptimePercent: "100%",
-      detail: "Fuso GMT-3 ativo com trava automática de +60 min limpeza",
-      checkedAtGmt3: checkedAt,
-    },
-    {
-      id: "API-ANATEL",
-      name: "Validador Nacional ANATEL (67 DDDs)",
-      provider: "Motor Local de Conformidade Telecom",
-      endpoint: "lib/services/anatel.ts",
-      status: sampleCheck.valid ? "ONLINE" : "ALERTA",
-      latencyMs: anatelLatency,
-      uptimePercent: "100%",
-      detail: `67 códigos DDD homologados (${sampleCheck.regionUf || "SP"})`,
-      checkedAtGmt3: checkedAt,
-    },
-  ];
 }
 
 export interface BackupContentBuildOptions {

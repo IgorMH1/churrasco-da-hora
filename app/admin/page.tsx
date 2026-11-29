@@ -1,13 +1,12 @@
 // app/admin/page.tsx
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AuthGuardLoader } from "../../components/layout/AuthGuardLoader";
 import {
   PortalHeader,
   PortalNavigationTab,
 } from "../../components/layout/PortalHeader";
-import { ApiHealthMonitorModal } from "../../components/modals/ApiHealthMonitorModal";
 import { EventScaleEditModal } from "../../components/modals/EventScaleEditModal";
 import { QuickEventScheduleModal } from "../../components/modals/QuickEventScheduleModal";
 import { FeedbackBanner } from "../../components/shared/FeedbackBanner";
@@ -15,7 +14,6 @@ import { usePortalAuthGuard } from "../../hooks/usePortalAuthGuard";
 import { ClientRecord } from "../../models/client.model";
 import { CreateEventDto, EventRecord } from "../../models/event.model";
 import {
-  ApiHealthStatus,
   BackupLogRecord,
   EmergencyMaintenanceState,
 } from "../../models/governance.model";
@@ -28,7 +26,6 @@ import {
 } from "../../repositories/governance.repository";
 import { syncAllTablesFromUsersList } from "../../repositories/user.repository";
 import { notifyClientOnEventConfirmation } from "../../services/eventSchedule.service";
-import { checkAllApisHealth } from "../../services/governance.service";
 import { isStaffMemberInList } from "../../utils/stringFormatters";
 import { AdminBackupGovernanceTab } from "../../tabs/admin/AdminBackupGovernanceTab";
 import { AdminDashboardTab } from "../../tabs/admin/AdminDashboardTab";
@@ -75,20 +72,7 @@ export default function AdminPortalOrchestrator() {
   const [quickModalDate, setQuickModalDate] = useState("2026-11-20");
   const [editingEvent, setEditingEvent] = useState<EventRecord | null>(null);
 
-  const [isApiModalOpen, setIsApiModalOpen] = useState(false);
-  const [isCheckingApis, setIsCheckingApis] = useState(false);
-  const [apiStatuses, setApiStatuses] = useState<ApiHealthStatus[]>([]);
   const [globalToast, setGlobalToast] = useState<string>("");
-
-  const refreshApis = useCallback(async () => {
-    setIsCheckingApis(true);
-    try {
-      const results = await checkAllApisHealth();
-      setApiStatuses(results);
-    } finally {
-      setIsCheckingApis(false);
-    }
-  }, []);
 
   useEffect(() => {
     setUsers(dataset.users);
@@ -98,8 +82,7 @@ export default function AdminPortalOrchestrator() {
     setBackupLogs(dataset.backupLogs);
     setRoleRules(getRoleParameterRulesFromStorage());
     setEmergencyState(getEmergencyMaintenanceState());
-    refreshApis();
-  }, [dataset, refreshApis]);
+  }, [dataset]);
 
   if (isCheckingAuth || !currentUser) {
     return <AuthGuardLoader portalName="Painel Administrativo & Operação" />;
@@ -237,10 +220,6 @@ export default function AdminPortalOrchestrator() {
       : []),
   ];
 
-  const onlineApiCount = apiStatuses.filter(
-    (api) => api.status === "ONLINE"
-  ).length;
-
   return (
     <div className="min-h-screen bg-[#0A0E17] text-slate-100 flex flex-col">
       <PortalHeader
@@ -251,21 +230,6 @@ export default function AdminPortalOrchestrator() {
         activeTabId={activeTab}
         onSelectTab={(id) => setActiveTab(id as AdminPortalTabId)}
         onLogout={handleLogout}
-        extraRightActions={
-          <button
-            type="button"
-            onClick={() => {
-              refreshApis();
-              setIsApiModalOpen(true);
-            }}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 flex items-center gap-2"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>
-              APIs ({onlineApiCount}/{apiStatuses.length || 4})
-            </span>
-          </button>
-        }
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -377,13 +341,6 @@ export default function AdminPortalOrchestrator() {
         onSaveEvent={handleSaveEditedEvent}
       />
 
-      <ApiHealthMonitorModal
-        isOpen={isApiModalOpen}
-        isLoading={isCheckingApis}
-        apiStatuses={apiStatuses}
-        onRefresh={refreshApis}
-        onClose={() => setIsApiModalOpen(false)}
-      />
     </div>
   );
 }

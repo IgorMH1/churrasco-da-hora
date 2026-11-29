@@ -6,8 +6,6 @@ import { StaffMember } from "./staff.model";
 
 export type BackupScope = "Usuários" | "Eventos" | "Completo";
 export type BackupFormat = "JSON" | "SQL";
-export type ApiOperationalState = "ONLINE" | "ALERTA" | "OFFLINE";
-
 export interface BackupLogRecord {
   id: string;
   scope: BackupScope;
@@ -25,18 +23,6 @@ export interface BackupSnapshotPayload {
   events: EventRecord[];
   clients: ClientRecord[];
   staff: StaffMember[];
-}
-
-export interface ApiHealthStatus {
-  id: string;
-  name: string;
-  provider: string;
-  endpoint: string;
-  status: ApiOperationalState;
-  latencyMs: number;
-  uptimePercent: string;
-  detail: string;
-  checkedAtGmt3: string;
 }
 
 export interface EmergencyMaintenanceState {
