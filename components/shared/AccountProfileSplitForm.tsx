@@ -3,7 +3,7 @@
 
 import React, { useState } from "react";
 import {
-  applyAnatelPhoneMask,
+  formatAnatelPhone,
   validateAnatelPhone,
 } from "../../lib/services/anatel";
 import { UserAccount } from "../../models/user.model";
