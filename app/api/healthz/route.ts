@@ -1,7 +1,7 @@
 // src/app/api/healthz/route.ts
 import { NextResponse } from "next/server";
 import { getNowGmt3, MAX_LOGIN_ATTEMPTS, LOCKOUT_MINUTES, PASSWORD_MAX_AGE_DAYS } from "../../../lib/services/rbacAndTime";
-import { ANATEL_VALID_DDDS } from "../../../lib/services/anatel";
+import { ANATEL_DDD_TO_UF } from "../../../lib/services/anatel";
 
 export async function GET() {
   const nowGmt3 = getNowGmt3();
@@ -13,7 +13,7 @@ export async function GET() {
     serverTimeGmt3: nowGmt3.formattedPtBr,
     timezone: "America/Sao_Paulo (GMT-3)",
     activeRules: {
-      anatelValidDddsCount: Object.keys(ANATEL_VALID_DDDS).length,
+      anatelValidDddsCount: Object.keys(ANATEL_DDD_TO_UF).length,
       rbacMaxLoginAttempts: MAX_LOGIN_ATTEMPTS,
       rbacLockoutMinutes: LOCKOUT_MINUTES,
       rbacPasswordMaxAgeDays: PASSWORD_MAX_AGE_DAYS,
