@@ -45,17 +45,35 @@ function saveExtendedUserMetaMap(users: UserAccount[]): void {
  * Fetches all core tables from Supabase with automatic LocalStorage offline fallback.
  */
 export async function fetchAllFromSupabase(): Promise<SupabaseFullDataset> {
-  const supabase = getSupabaseClient();
   const extMeta = getExtendedUserMetaMap();
 
   try {
-    const [usersRes, eventsRes, clientsRes, staffRes, logsRes] = await Promise.all([
-      supabase.from("users").select("*"),
-      supabase.from("events").select("*"),
-      supabase.from("clients").select("*"),
-      supabase.from("staff").select("*"),
-      supabase.from("backup_logs").select("*"),
-    ]);
+    const supabase = getSupabaseClient();
+
+    const [usersRes, eventsRes, clientsRes, staffRes, logsRes] =
+      await Promise.all([
+        supabase.from("users").select("*"),
+        supabase.from("events").select("*"),
+        supabase.from("clients").select("*"),
+        supabase.from("staff").select("*"),
+        supabase.from("backup_logs").select("*"),
+      ]);
+
+    const responses = [
+      usersRes,
+      eventsRes,
+      clientsRes,
+      staffRes,
+      logsRes,
+    ];
+
+    for (const response of responses) {
+      if (response.error) {
+        throw new Error(
+          `Supabase query failed: ${response.error.message}`
+        );
+      }
+    }
 
     const mappedUsers: UserAccount[] =
       usersRes.data && usersRes.data.length > 0
@@ -104,13 +122,20 @@ export async function fetchAllFromSupabase(): Promise<SupabaseFullDataset> {
       backupLogs: mappedLogs,
     };
   } catch (error) {
-    console.warn("Supabase unreachable, loading from LocalStorage fallback:", error);
+    console.error("Supabase connection/query failed:", error);
+
     return {
-      users: readLocalStorageJson(STORAGE_KEYS.USERS, [DEFAULT_ADMIN_USER]),
+      users: readLocalStorageJson(
+        STORAGE_KEYS.USERS,
+        [DEFAULT_ADMIN_USER]
+      ),
       events: readLocalStorageJson(STORAGE_KEYS.EVENTS, []),
       clients: readLocalStorageJson(STORAGE_KEYS.CLIENTS, []),
       staff: readLocalStorageJson(STORAGE_KEYS.STAFF, []),
-      backupLogs: readLocalStorageJson(STORAGE_KEYS.BACKUP_LOGS, []),
+      backupLogs: readLocalStorageJson(
+        STORAGE_KEYS.BACKUP_LOGS,
+        []
+      ),
     };
   }
 }
