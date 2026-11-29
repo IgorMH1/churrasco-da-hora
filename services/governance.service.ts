@@ -12,13 +12,13 @@ import {
 } from "../models/governance.model";
 import { StaffMember } from "../models/staff.model";
 import { UserAccount } from "../models/user.model";
+import { SUPABASE_FALLBACK_CONFIG } from "../config/constants";
 import { saveEventsToStorage } from "../repositories/event.repository";
 import {
   getEmergencyMaintenanceState,
   getLastBackupSnapshotFromStorage,
   saveEmergencyMaintenanceState,
 } from "../repositories/governance.repository";
-import { getSupabaseClient } from "../repositories/supabase.client";
 import {
   saveClientsToStorage,
   saveStaffToStorage,
@@ -135,22 +135,45 @@ export async function checkAllApisHealth(): Promise<ApiHealthStatus[]> {
   const now = getNowGmt3();
   const checkedAt = `${now.dateStr.split("-").reverse().join("/")} ${now.timeStr}`;
 
-  const supaStart = performance.now();
-  let supaStatus: "ONLINE" | "ALERTA" | "OFFLINE" = "ONLINE";
-  let supaDetail = "PostgreSQL + Tabelas RBAC operacionais";
+  let supaStatus: "ONLINE" | "ALERTA" | "OFFLINE" = "OFFLINE";
+  let supaLatency = 0;
+  let supaDetail = "Não foi possível consultar a verificação do Supabase.";
+  let supaEndpoint = `${SUPABASE_FALLBACK_CONFIG.URL}/rest/v1`;
 
   try {
-    const supabase = getSupabaseClient();
-    const { error } = await supabase.from("users").select("id").limit(1);
-    if (error) {
-      supaStatus = "ALERTA";
-      supaDetail = `Resposta parcial: ${error.message}`;
+    const response = await fetch("/api/healthz/supabase", {
+      cache: "no-store",
+    });
+    const result: unknown = await response.json();
+
+    if (
+      !response.ok ||
+      typeof result !== "object" ||
+      result === null ||
+      !("status" in result) ||
+      !("latencyMs" in result) ||
+      !("detail" in result) ||
+      !("endpoint" in result) ||
+      (result.status !== "ONLINE" &&
+        result.status !== "ALERTA" &&
+        result.status !== "OFFLINE") ||
+      typeof result.latencyMs !== "number" ||
+      !Number.isFinite(result.latencyMs) ||
+      typeof result.detail !== "string" ||
+      typeof result.endpoint !== "string"
+    ) {
+      throw new Error("Resposta inválida da verificação do Supabase.");
     }
+
+    supaStatus = result.status;
+    supaLatency = result.latencyMs;
+    supaDetail = result.detail;
+    supaEndpoint = result.endpoint;
   } catch {
     supaStatus = "OFFLINE";
-    supaDetail = "Operando em contingência LocalStorage";
+    supaDetail =
+      "Falha ao consultar a verificação de conectividade do Supabase.";
   }
-  const supaLatency = Math.max(12, Math.round(performance.now() - supaStart));
 
   const anatelStart = performance.now();
   const sampleCheck = validateAnatelPhone("(11) 99987-6543");
@@ -165,7 +188,7 @@ export async function checkAllApisHealth(): Promise<ApiHealthStatus[]> {
       id: "API-SUPABASE",
       name: "Supabase Cloud Database (PostgreSQL)",
       provider: "Supabase REST / PostgREST",
-      endpoint: "https://fgyaeefzpaxivrekyhhq.supabase.co/rest/v1",
+      endpoint: supaEndpoint,
       status: supaStatus,
       latencyMs: supaLatency,
       uptimePercent: "99.98%",
