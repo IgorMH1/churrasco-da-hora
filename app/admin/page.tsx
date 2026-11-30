@@ -1,4 +1,3 @@
-// app/admin/page.tsx
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -18,7 +17,7 @@ import {
   EmergencyMaintenanceState,
 } from "../../models/governance.model";
 import { RoleParameterRule, StaffMember } from "../../models/staff.model";
-import { UserAccount } from "../../models/user.model";
+import { UserAccount, UserRole } from "../../models/user.model";
 import { saveEventsToStorage } from "../../repositories/event.repository";
 import {
   getEmergencyMaintenanceState,
@@ -42,6 +41,8 @@ type AdminPortalTabId =
   | "MINHA_CONTA"
   | "BACKUP";
 
+const ADMIN_ALLOWED_ROLES: UserRole[] = ["ADM", "EQUIPE_INTERNA"];
+
 export default function AdminPortalOrchestrator() {
   const {
     isCheckingAuth,
@@ -50,7 +51,7 @@ export default function AdminPortalOrchestrator() {
     setCurrentUser,
     handleLogout,
   } = usePortalAuthGuard({
-    allowedRoles: ["ADM", "EQUIPE_INTERNA"],
+    allowedRoles: ADMIN_ALLOWED_ROLES,
   });
 
   const [activeTab, setActiveTab] = useState<AdminPortalTabId>("DASHBOARD");
@@ -214,7 +215,6 @@ export default function AdminPortalOrchestrator() {
     },
     { id: "PARAMETROS", label: "⚙️ Parâmetros & Regras" },
     { id: "MINHA_CONTA", label: "🪪 Minha Conta" },
-    // Card #33: Internal Staff has access to everything except Backup
     ...(!isInternalStaff
       ? [{ id: "BACKUP", label: "🛡️ Backup, Restore & Emergência" }]
       : []),
@@ -340,7 +340,6 @@ export default function AdminPortalOrchestrator() {
         onClose={() => setEditingEvent(null)}
         onSaveEvent={handleSaveEditedEvent}
       />
-
     </div>
   );
 }

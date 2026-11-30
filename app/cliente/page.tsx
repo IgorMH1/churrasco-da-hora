@@ -1,4 +1,3 @@
-// app/cliente/page.tsx
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -9,11 +8,13 @@ import {
 } from "../../components/layout/PortalHeader";
 import { usePortalAuthGuard } from "../../hooks/usePortalAuthGuard";
 import { EventRecord } from "../../models/event.model";
-import { UserAccount } from "../../models/user.model";
+import { UserAccount, UserRole } from "../../models/user.model";
 import { ClientEventsTab } from "../../tabs/client/ClientEventsTab";
 import { ClientMyAccountTab } from "../../tabs/client/ClientMyAccountTab";
 
 type ClientTabId = "EVENTOS" | "MINHA_CONTA";
+
+const CLIENT_ALLOWED_ROLES: UserRole[] = ["CLIENTE", "ADM"];
 
 export default function ClientPortalOrchestrator() {
   const {
@@ -23,7 +24,7 @@ export default function ClientPortalOrchestrator() {
     setCurrentUser,
     handleLogout,
   } = usePortalAuthGuard({
-    allowedRoles: ["CLIENTE", "ADM"],
+    allowedRoles: CLIENT_ALLOWED_ROLES,
   });
 
   const [activeTab, setActiveTab] = useState<ClientTabId>("EVENTOS");

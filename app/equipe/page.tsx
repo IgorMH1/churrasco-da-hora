@@ -1,4 +1,3 @@
-// app/equipe/page.tsx
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -10,12 +9,17 @@ import {
 import { usePortalAuthGuard } from "../../hooks/usePortalAuthGuard";
 import { EventRecord } from "../../models/event.model";
 import { RoleParameterRule } from "../../models/staff.model";
-import { UserAccount } from "../../models/user.model";
+import { UserAccount, UserRole } from "../../models/user.model";
 import { getRoleParameterRulesFromStorage } from "../../repositories/governance.repository";
 import { StaffMyAccountTab } from "../../tabs/staff/StaffMyAccountTab";
 import { StaffScheduleTab } from "../../tabs/staff/StaffScheduleTab";
 
 type StaffPortalTabId = "ESCALA" | "MINHA_CONTA";
+
+const STAFF_ALLOWED_ROLES: UserRole[] = [
+  "EQUIPE_EXTERNA",
+  "EQUIPE_INTERNA",
+];
 
 export default function ExternalStaffPortalOrchestrator() {
   const {
@@ -25,7 +29,7 @@ export default function ExternalStaffPortalOrchestrator() {
     setCurrentUser,
     handleLogout,
   } = usePortalAuthGuard({
-    allowedRoles: ["EQUIPE_EXTERNA", "EQUIPE_INTERNA"],
+    allowedRoles: STAFF_ALLOWED_ROLES,
   });
 
   const [activeTab, setActiveTab] = useState<StaffPortalTabId>("ESCALA");
