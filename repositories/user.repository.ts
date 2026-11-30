@@ -44,100 +44,118 @@ function saveExtendedUserMetaMap(users: UserAccount[]): void {
 /**
  * Fetches all core tables from Supabase with automatic LocalStorage offline fallback.
  */
+type SupabaseRowsResponse = {
+  data: Record<string, unknown>[] | null;
+  error: { message: string } | null;
+};
+
+async function fetchSupabaseRows(
+  tableName: string,
+  query: () => Promise<SupabaseRowsResponse>
+): Promise<Record<string, unknown>[] | null> {
+  try {
+    const { data, error } = await query();
+
+    if (error) {
+      console.error(`Falha ao consultar a tabela "${tableName}":`, error.message);
+      return null;
+    }
+
+    return data ?? [];
+  } catch (error) {
+    console.error(`Falha de rede ao consultar a tabela "${tableName}":`, error);
+    return null;
+  }
+}
+
 export async function fetchAllFromSupabase(): Promise<SupabaseFullDataset> {
+  const supabase = getSupabaseClient();
   const extMeta = getExtendedUserMetaMap();
 
-  try {
-    const supabase = getSupabaseClient();
+  const [userRows, eventRows, clientRows, staffRows, backupLogRows] =
+    await Promise.all([
+      fetchSupabaseRows("users", async () =>
+        await supabase.from("users").select("*")
+      ),
+      fetchSupabaseRows("events", async () =>
+        await supabase.from("events").select("*")
+      ),
+      fetchSupabaseRows("clients", async () =>
+        await supabase.from("clients").select("*")
+      ),
+      fetchSupabaseRows("staff", async () =>
+        await supabase.from("staff").select("*")
+      ),
+      fetchSupabaseRows("backup_logs", async () =>
+        await supabase.from("backup_logs").select("*")
+      ),
+    ]);
 
-    const [usersRes, eventsRes, clientsRes, staffRes, logsRes] =
-      await Promise.all([
-        supabase.from("users").select("*"),
-        supabase.from("events").select("*"),
-        supabase.from("clients").select("*"),
-        supabase.from("staff").select("*"),
-        supabase.from("backup_logs").select("*"),
-      ]);
+  const localUsers = readLocalStorageJson<UserAccount[]>(
+    STORAGE_KEYS.USERS,
+    [DEFAULT_ADMIN_USER]
+  );
+  const localEvents = readLocalStorageJson<EventRecord[]>(
+    STORAGE_KEYS.EVENTS,
+    []
+  );
+  const localClients = readLocalStorageJson<ClientRecord[]>(
+    STORAGE_KEYS.CLIENTS,
+    []
+  );
+  const localStaff = readLocalStorageJson<StaffMember[]>(
+    STORAGE_KEYS.STAFF,
+    []
+  );
+  const localBackupLogs = readLocalStorageJson<BackupLogRecord[]>(
+    STORAGE_KEYS.BACKUP_LOGS,
+    []
+  );
 
-    const responses = [
-      usersRes,
-      eventsRes,
-      clientsRes,
-      staffRes,
-      logsRes,
-    ];
-
-    for (const response of responses) {
-      if (response.error) {
-        throw new Error(
-          `Supabase query failed: ${response.error.message}`
-        );
-      }
-    }
-
-    const mappedUsers: UserAccount[] =
-      usersRes.data && usersRes.data.length > 0
-        ? usersRes.data.map((row: Record<string, unknown>) =>
-            mapRowToUserAccount(row, extMeta)
-          )
+  const mappedUsers: UserAccount[] =
+    userRows === null
+      ? localUsers
+      : userRows.length > 0
+        ? userRows.map((row) => mapRowToUserAccount(row, extMeta))
         : [DEFAULT_ADMIN_USER];
 
-    if (!mappedUsers.some((user) => user.role === "ADM")) {
-      mappedUsers.unshift(DEFAULT_ADMIN_USER);
-    }
-
-    const mappedEvents: EventRecord[] =
-      eventsRes.data && eventsRes.data.length > 0
-        ? eventsRes.data.map(mapRowToEventRecord)
-        : [];
-
-    const mappedClients: ClientRecord[] =
-      clientsRes.data && clientsRes.data.length > 0
-        ? clientsRes.data.map(mapRowToClientRecord)
-        : [];
-
-    const mappedStaff: StaffMember[] =
-      staffRes.data && staffRes.data.length > 0
-        ? staffRes.data.map((row: Record<string, unknown>) =>
-            mapRowToStaffMember(row, extMeta)
-          )
-        : [];
-
-    const mappedLogs: BackupLogRecord[] =
-      logsRes.data && logsRes.data.length > 0
-        ? logsRes.data.map(mapRowToBackupLogRecord)
-        : [];
-
-    writeLocalStorageJson(STORAGE_KEYS.USERS, mappedUsers);
-    writeLocalStorageJson(STORAGE_KEYS.EVENTS, mappedEvents);
-    writeLocalStorageJson(STORAGE_KEYS.CLIENTS, mappedClients);
-    writeLocalStorageJson(STORAGE_KEYS.STAFF, mappedStaff);
-    writeLocalStorageJson(STORAGE_KEYS.BACKUP_LOGS, mappedLogs);
-
-    return {
-      users: mappedUsers,
-      events: mappedEvents,
-      clients: mappedClients,
-      staff: mappedStaff,
-      backupLogs: mappedLogs,
-    };
-  } catch (error) {
-    console.error("Supabase connection/query failed:", error);
-
-    return {
-      users: readLocalStorageJson(
-        STORAGE_KEYS.USERS,
-        [DEFAULT_ADMIN_USER]
-      ),
-      events: readLocalStorageJson(STORAGE_KEYS.EVENTS, []),
-      clients: readLocalStorageJson(STORAGE_KEYS.CLIENTS, []),
-      staff: readLocalStorageJson(STORAGE_KEYS.STAFF, []),
-      backupLogs: readLocalStorageJson(
-        STORAGE_KEYS.BACKUP_LOGS,
-        []
-      ),
-    };
+  if (!mappedUsers.some((user) => user.role === "ADM")) {
+    mappedUsers.unshift(DEFAULT_ADMIN_USER);
   }
+
+  const mappedEvents: EventRecord[] =
+    eventRows === null
+      ? localEvents
+      : eventRows.map(mapRowToEventRecord);
+
+  const mappedClients: ClientRecord[] =
+    clientRows === null
+      ? localClients
+      : clientRows.map(mapRowToClientRecord);
+
+  const mappedStaff: StaffMember[] =
+    staffRows === null
+      ? localStaff
+      : staffRows.map((row) => mapRowToStaffMember(row, extMeta));
+
+  const mappedLogs: BackupLogRecord[] =
+    backupLogRows === null
+      ? localBackupLogs
+      : backupLogRows.map(mapRowToBackupLogRecord);
+
+  writeLocalStorageJson(STORAGE_KEYS.USERS, mappedUsers);
+  writeLocalStorageJson(STORAGE_KEYS.EVENTS, mappedEvents);
+  writeLocalStorageJson(STORAGE_KEYS.CLIENTS, mappedClients);
+  writeLocalStorageJson(STORAGE_KEYS.STAFF, mappedStaff);
+  writeLocalStorageJson(STORAGE_KEYS.BACKUP_LOGS, mappedLogs);
+
+  return {
+    users: mappedUsers,
+    events: mappedEvents,
+    clients: mappedClients,
+    staff: mappedStaff,
+    backupLogs: mappedLogs,
+  };
 }
 
 function mapRowToUserAccount(

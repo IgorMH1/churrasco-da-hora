@@ -1,36 +1,48 @@
-// repositories/event.repository.ts
 import { STORAGE_KEYS } from "../config/storageKeys";
 import { EventRecord } from "../models/event.model";
 import { getSupabaseClient, writeLocalStorageJson } from "./supabase.client";
 
 /**
- * Persists the event list to LocalStorage and upserts all records into Supabase.
+ * Stores a local copy of events and synchronizes them with Supabase.
+ * Throws when the remote write fails so the UI cannot silently report success.
  */
 export async function saveEventsToStorage(events: EventRecord[]): Promise<void> {
   writeLocalStorageJson(STORAGE_KEYS.EVENTS, events);
 
   try {
     const supabase = getSupabaseClient();
-    const rows = events.map((ev) => ({
-      id: ev.id,
-      title: ev.title,
-      event_type: ev.eventType,
-      honoree_name: ev.honoreeName,
-      client_name: ev.clientName,
-      client_email: ev.clientEmail || null,
-      responsible_admin: ev.responsibleAdmin,
-      event_date: ev.eventDate,
-      start_time: ev.startTime,
-      end_time: ev.endTime,
-      status: ev.status,
-      google_calendar_event_id: ev.googleCalendarEventId || null,
-      support_team: ev.supportTeam || [],
-      confirmed_staff: ev.confirmedStaff || [],
-      notes: ev.notes || null,
+    const rows = events.map((event) => ({
+      id: event.id,
+      title: event.title,
+      event_type: event.eventType,
+      honoree_name: event.honoreeName,
+      client_name: event.clientName,
+      client_email: event.clientEmail || null,
+      responsible_admin: event.responsibleAdmin,
+      event_date: event.eventDate,
+      start_time: event.startTime,
+      end_time: event.endTime,
+      status: event.status,
+      google_calendar_event_id: event.googleCalendarEventId || null,
+      support_team: event.supportTeam || [],
+      confirmed_staff: event.confirmedStaff || [],
+      notes: event.notes || null,
     }));
 
-    await supabase.from("events").upsert(rows, { onConflict: "id" });
+    const { error } = await supabase
+      .from("events")
+      .upsert(rows, { onConflict: "id" });
+
+    if (error) {
+      throw new Error(error.message);
+    }
   } catch (error) {
+    const detail =
+      error instanceof Error ? error.message : "Erro desconhecido ao gravar eventos.";
+
     console.error("Failed to synchronize events with Supabase:", error);
+    throw new Error(
+      `O evento foi mantido neste navegador, mas não foi sincronizado com o Supabase: ${detail}`
+    );
   }
 }
