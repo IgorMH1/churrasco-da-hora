@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: whitelabel-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-whitelabel_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-whitelabel_events_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - whitelabel_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-whitelabel_dev} -d ${POSTGRES_DB:-whitelabel_events_dev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - whitelabel_net
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: whitelabel-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-whitelabel_dev}:${POSTGRES_PASSWORD:-change_me_local_only}@postgres:5432/${POSTGRES_DB:-whitelabel_events_dev}?schema=public
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+    ports:
+      - "${PORT:-3000}:3000"
+    networks:
+      - whitelabel_net
+
+volumes:
+  whitelabel_pgdata:
+
+networks:
+  whitelabel_net:
+    driver: bridge

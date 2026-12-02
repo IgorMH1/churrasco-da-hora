@@ -2,10 +2,12 @@
 "use client";
 
 import React, { useState } from "react";
+
 import {
-  applyAnatelPhoneMask,
+  formatAnatelPhone,
   validateAnatelPhone,
 } from "../../lib/services/anatel";
+
 import { UserAccount } from "../../models/user.model";
 import { markIsoPasswordChanged } from "../../services/auth.service";
 import { getCorporateIdentityInfo } from "../../services/corporateIdentity.service";
