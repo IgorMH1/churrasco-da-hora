@@ -1,7 +1,6 @@
-// app/admin/page.tsx
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { type SetStateAction, useCallback, useEffect, useState } from "react";
 import { AuthGuardLoader } from "../../components/layout/AuthGuardLoader";
 import {
   PortalHeader,
@@ -12,15 +11,14 @@ import { EventScaleEditModal } from "../../components/modals/EventScaleEditModal
 import { QuickEventScheduleModal } from "../../components/modals/QuickEventScheduleModal";
 import { FeedbackBanner } from "../../components/shared/FeedbackBanner";
 import { usePortalAuthGuard } from "../../hooks/usePortalAuthGuard";
-import { ClientRecord } from "../../models/client.model";
 import { CreateEventDto, EventRecord } from "../../models/event.model";
 import {
   ApiHealthStatus,
   BackupLogRecord,
   EmergencyMaintenanceState,
 } from "../../models/governance.model";
-import { RoleParameterRule, StaffMember } from "../../models/staff.model";
-import { UserAccount } from "../../models/user.model";
+import { RoleParameterRule } from "../../models/staff.model";
+import { UserAccount, UserRole } from "../../models/user.model";
 import { saveEventsToStorage } from "../../repositories/event.repository";
 import {
   getEmergencyMaintenanceState,
@@ -29,13 +27,13 @@ import {
 import { syncAllTablesFromUsersList } from "../../repositories/user.repository";
 import { notifyClientOnEventConfirmation } from "../../services/eventSchedule.service";
 import { checkAllApisHealth } from "../../services/governance.service";
-import { isStaffMemberInList } from "../../utils/stringFormatters";
 import { AdminBackupGovernanceTab } from "../../tabs/admin/AdminBackupGovernanceTab";
 import { AdminDashboardTab } from "../../tabs/admin/AdminDashboardTab";
 import { AdminEventsManagementTab } from "../../tabs/admin/AdminEventsManagementTab";
 import { AdminMyAccountTab } from "../../tabs/admin/AdminMyAccountTab";
 import { AdminRuleParametersTab } from "../../tabs/admin/AdminRuleParametersTab";
 import { AdminUsersRegistryTab } from "../../tabs/admin/AdminUsersRegistryTab";
+import { isStaffMemberInList } from "../../utils/stringFormatters";
 
 type AdminPortalTabId =
   | "DASHBOARD"
@@ -45,61 +43,124 @@ type AdminPortalTabId =
   | "MINHA_CONTA"
   | "BACKUP";
 
+interface PortalFeedbackToast {
+  readonly type: "success" | "error";
+  readonly message: string;
+}
+
+const ADMIN_ALLOWED_ROLES: readonly UserRole[] = ["ADM", "EQUIPE_INTERNA"];
+const DEFAULT_SELECTED_YEAR_MONTH = "2026-11";
+const DEFAULT_QUICK_MODAL_DATE = "2026-11-20";
+const EVENT_ID_SEQUENCE_OFFSET = 101;
+const EVENT_ID_PAD_LENGTH = 4;
+const DEFAULT_MONITORED_API_COUNT = 4;
+
+function buildNextEventId(existingCount: number): string {
+  const sequence = String(existingCount + EVENT_ID_SEQUENCE_OFFSET).padStart(
+    EVENT_ID_PAD_LENGTH,
+    "0",
+  );
+  return `EVT-${sequence}`;
+}
+
+function logPortalError(operation: string, error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "AdminPortalOrchestrator",
+      operation,
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
 export default function AdminPortalOrchestrator() {
   const {
     isCheckingAuth,
     currentUser,
     dataset,
     setCurrentUser,
+    setDataset,
     handleLogout,
   } = usePortalAuthGuard({
-    allowedRoles: ["ADM", "EQUIPE_INTERNA"],
+    allowedRoles: ADMIN_ALLOWED_ROLES,
   });
 
-  const [activeTab, setActiveTab] = useState<AdminPortalTabId>("DASHBOARD");
-  const [selectedYearMonth, setSelectedYearMonth] = useState("2026-11");
+  const { users, events, clients, staff, backupLogs } = dataset;
 
-  const [users, setUsers] = useState<UserAccount[]>([]);
-  const [events, setEvents] = useState<EventRecord[]>([]);
-  const [clients, setClients] = useState<ClientRecord[]>([]);
-  const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [backupLogs, setBackupLogs] = useState<BackupLogRecord[]>([]);
-  const [roleRules, setRoleRules] = useState<RoleParameterRule[]>([]);
+  const [activeTab, setActiveTab] = useState<AdminPortalTabId>("DASHBOARD");
+  const [selectedYearMonth, setSelectedYearMonth] = useState(
+    DEFAULT_SELECTED_YEAR_MONTH,
+  );
+  const [roleRules, setRoleRules] = useState<RoleParameterRule[]>(() =>
+    getRoleParameterRulesFromStorage(),
+  );
   const [emergencyState, setEmergencyState] =
-    useState<EmergencyMaintenanceState>({
-      active: false,
-      lockedUserIds: [],
-    });
+    useState<EmergencyMaintenanceState>(() => getEmergencyMaintenanceState());
 
   const [isQuickModalOpen, setIsQuickModalOpen] = useState(false);
-  const [quickModalDate, setQuickModalDate] = useState("2026-11-20");
+  const [quickModalDate, setQuickModalDate] = useState(
+    DEFAULT_QUICK_MODAL_DATE,
+  );
   const [editingEvent, setEditingEvent] = useState<EventRecord | null>(null);
 
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
-  const [isCheckingApis, setIsCheckingApis] = useState(false);
+  const [isCheckingApis, setIsCheckingApis] = useState(true);
   const [apiStatuses, setApiStatuses] = useState<ApiHealthStatus[]>([]);
-  const [globalToast, setGlobalToast] = useState<string>("");
+  const [globalToast, setGlobalToast] = useState<PortalFeedbackToast | null>(
+    null,
+  );
 
   const refreshApis = useCallback(async () => {
     setIsCheckingApis(true);
     try {
       const results = await checkAllApisHealth();
       setApiStatuses(results);
+    } catch (error) {
+      logPortalError("refreshApis", error);
     } finally {
       setIsCheckingApis(false);
     }
   }, []);
 
   useEffect(() => {
-    setUsers(dataset.users);
-    setEvents(dataset.events);
-    setClients(dataset.clients);
-    setStaff(dataset.staff);
-    setBackupLogs(dataset.backupLogs);
-    setRoleRules(getRoleParameterRulesFromStorage());
-    setEmergencyState(getEmergencyMaintenanceState());
-    refreshApis();
-  }, [dataset, refreshApis]);
+    let isMounted = true;
+
+    async function loadInitialApisHealth() {
+      try {
+        const results = await checkAllApisHealth();
+        if (isMounted) {
+          setApiStatuses(results);
+        }
+      } catch (error) {
+        logPortalError("loadInitialApisHealth", error);
+      } finally {
+        if (isMounted) {
+          setIsCheckingApis(false);
+        }
+      }
+    }
+
+    void loadInitialApisHealth();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleBackupLogsUpdated = useCallback(
+    (nextValue: SetStateAction<BackupLogRecord[]>) => {
+      setDataset((previous) => ({
+        ...previous,
+        backupLogs:
+          typeof nextValue === "function"
+            ? nextValue(previous.backupLogs)
+            : nextValue,
+      }));
+    },
+    [setDataset],
+  );
 
   if (isCheckingAuth || !currentUser) {
     return <AuthGuardLoader portalName="Painel Administrativo & Operação" />;
@@ -107,8 +168,26 @@ export default function AdminPortalOrchestrator() {
 
   const isInternalStaff = currentUser.role === "EQUIPE_INTERNA";
 
+  const persistUpdatedEvents = async (
+    updatedEvents: EventRecord[],
+    operation: string,
+  ): Promise<boolean> => {
+    try {
+      await saveEventsToStorage(updatedEvents);
+      setDataset((previous) => ({ ...previous, events: updatedEvents }));
+      return true;
+    } catch (error) {
+      logPortalError(operation, error);
+      setGlobalToast({
+        type: "error",
+        message: "Não foi possível salvar a alteração de evento. Tente novamente.",
+      });
+      return false;
+    }
+  };
+
   const handleCreateQuickEvent = async (dto: CreateEventDto) => {
-    const nextId = `EVT-${String(events.length + 101).padStart(4, "0")}`;
+    const nextId = buildNextEventId(events.length);
     const newEvent: EventRecord = {
       id: nextId,
       title: dto.title,
@@ -125,55 +204,83 @@ export default function AdminPortalOrchestrator() {
       confirmedStaff: [],
     };
 
-    const updated = [newEvent, ...events];
-    await saveEventsToStorage(updated);
-    setEvents(updated);
+    const persisted = await persistUpdatedEvents(
+      [newEvent, ...events],
+      "handleCreateQuickEvent",
+    );
+    if (!persisted) {
+      return;
+    }
 
     if (newEvent.status === "CONFIRMADO") {
-      const emailResult = await notifyClientOnEventConfirmation(newEvent, users);
-      setGlobalToast(
-        emailResult.sent
-          ? `✓ Evento #${nextId} criado e e-mail de confirmação enviado para ${emailResult.email}!`
-          : `✓ Evento #${nextId} confirmado na agenda!`
+      const emailResult = await notifyClientOnEventConfirmation(
+        newEvent,
+        users,
       );
+      setGlobalToast({
+        type: "success",
+        message: emailResult.sent
+          ? `✓ Evento #${nextId} criado e e-mail de confirmação enviado para ${emailResult.email}!`
+          : `✓ Evento #${nextId} confirmado na agenda!`,
+      });
     }
   };
 
   const handleApprovePendingEvent = async (target: EventRecord) => {
     const confirmedEvent: EventRecord = { ...target, status: "CONFIRMADO" };
     const updated = events.map((ev) =>
-      ev.id === target.id ? confirmedEvent : ev
+      ev.id === target.id ? confirmedEvent : ev,
     );
-    await saveEventsToStorage(updated);
-    setEvents(updated);
+
+    const persisted = await persistUpdatedEvents(
+      updated,
+      "handleApprovePendingEvent",
+    );
+    if (!persisted) {
+      return;
+    }
 
     const emailResult = await notifyClientOnEventConfirmation(
       confirmedEvent,
-      users
+      users,
     );
-    setGlobalToast(
-      emailResult.sent
+    setGlobalToast({
+      type: "success",
+      message: emailResult.sent
         ? `✓ Evento #${target.id} aprovado e confirmação enviada por e-mail para ${emailResult.email}!`
-        : `✓ Evento #${target.id} aprovado na agenda!`
-    );
+        : `✓ Evento #${target.id} aprovado na agenda!`,
+    });
   };
 
   const handleCancelEvent = async (target: EventRecord) => {
     const updated = events.map((ev) =>
-      ev.id === target.id ? { ...ev, status: "CANCELADO" as const } : ev
+      ev.id === target.id ? { ...ev, status: "CANCELADO" as const } : ev,
     );
-    await saveEventsToStorage(updated);
-    setEvents(updated);
-    setGlobalToast(`Evento #${target.id} marcado como CANCELADO.`);
+
+    const persisted = await persistUpdatedEvents(updated, "handleCancelEvent");
+    if (!persisted) {
+      return;
+    }
+
+    setGlobalToast({
+      type: "success",
+      message: `Evento #${target.id} marcado como CANCELADO.`,
+    });
   };
 
   const handleSaveEditedEvent = async (updatedEvent: EventRecord) => {
     const previousEvent = events.find((ev) => ev.id === updatedEvent.id);
     const updated = events.map((ev) =>
-      ev.id === updatedEvent.id ? updatedEvent : ev
+      ev.id === updatedEvent.id ? updatedEvent : ev,
     );
-    await saveEventsToStorage(updated);
-    setEvents(updated);
+
+    const persisted = await persistUpdatedEvents(
+      updated,
+      "handleSaveEditedEvent",
+    );
+    if (!persisted) {
+      return;
+    }
 
     if (
       previousEvent?.status !== "CONFIRMADO" &&
@@ -181,40 +288,57 @@ export default function AdminPortalOrchestrator() {
     ) {
       await notifyClientOnEventConfirmation(updatedEvent, users);
     }
-    setGlobalToast(`✓ Evento #${updatedEvent.id} e escala atualizados!`);
+
+    setGlobalToast({
+      type: "success",
+      message: `✓ Evento #${updatedEvent.id} e escala atualizados!`,
+    });
   };
 
   const handleToggleOwnStaffPresence = async (targetEvent: EventRecord) => {
     const currentConfirmed = targetEvent.confirmedStaff || [];
+    const normalizedUserName = currentUser.name.trim().toLowerCase();
     const alreadyConfirmed = isStaffMemberInList(
       currentUser.name,
-      currentConfirmed
+      currentConfirmed,
     );
 
     const nextConfirmed = alreadyConfirmed
       ? currentConfirmed.filter(
-          (n) => n.trim().toLowerCase() !== currentUser.name.trim().toLowerCase()
+          (memberName) =>
+            memberName.trim().toLowerCase() !== normalizedUserName,
         )
       : [...currentConfirmed, currentUser.name];
 
     const updated = events.map((ev) =>
-      ev.id === targetEvent.id ? { ...ev, confirmedStaff: nextConfirmed } : ev
+      ev.id === targetEvent.id ? { ...ev, confirmedStaff: nextConfirmed } : ev,
     );
-    await saveEventsToStorage(updated);
-    setEvents(updated);
+
+    await persistUpdatedEvents(updated, "handleToggleOwnStaffPresence");
   };
 
   const handleSaveUsersAndSync = async (updatedUsers: UserAccount[]) => {
-    const { syncedStaff, syncedClients } =
-      await syncAllTablesFromUsersList(updatedUsers);
-    setUsers(updatedUsers);
-    setStaff(syncedStaff);
-    setClients(syncedClients);
+    try {
+      const { syncedStaff, syncedClients } =
+        await syncAllTablesFromUsersList(updatedUsers);
+      setDataset((previous) => ({
+        ...previous,
+        users: updatedUsers,
+        staff: syncedStaff,
+        clients: syncedClients,
+      }));
+    } catch (error) {
+      logPortalError("handleSaveUsersAndSync", error);
+      setGlobalToast({
+        type: "error",
+        message: "Não foi possível sincronizar os cadastros. Tente novamente.",
+      });
+    }
   };
 
   const pendingMonthCount = events.filter(
     (ev) =>
-      ev.eventDate.startsWith(selectedYearMonth) && ev.status === "PENDENTE"
+      ev.eventDate.startsWith(selectedYearMonth) && ev.status === "PENDENTE",
   ).length;
 
   const tabs: PortalNavigationTab[] = [
@@ -231,14 +355,14 @@ export default function AdminPortalOrchestrator() {
     },
     { id: "PARAMETROS", label: "⚙️ Parâmetros & Regras" },
     { id: "MINHA_CONTA", label: "🪪 Minha Conta" },
-    // Card #33: Internal Staff has access to everything except Backup
+    // Internal Staff has access to every administrative tab except Backup
     ...(!isInternalStaff
       ? [{ id: "BACKUP", label: "🛡️ Backup, Restore & Emergência" }]
       : []),
   ];
 
   const onlineApiCount = apiStatuses.filter(
-    (api) => api.status === "ONLINE"
+    (api) => api.status === "ONLINE",
   ).length;
 
   return (
@@ -255,14 +379,15 @@ export default function AdminPortalOrchestrator() {
           <button
             type="button"
             onClick={() => {
-              refreshApis();
+              void refreshApis();
               setIsApiModalOpen(true);
             }}
             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 flex items-center gap-2"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             <span>
-              APIs ({onlineApiCount}/{apiStatuses.length || 4})
+              APIs ({onlineApiCount}/
+              {apiStatuses.length || DEFAULT_MONITORED_API_COUNT})
             </span>
           </button>
         }
@@ -271,9 +396,9 @@ export default function AdminPortalOrchestrator() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {globalToast && (
           <FeedbackBanner
-            type="success"
-            message={globalToast}
-            onDismiss={() => setGlobalToast("")}
+            type={globalToast.type}
+            message={globalToast.message}
+            onDismiss={() => setGlobalToast(null)}
           />
         )}
 
@@ -297,7 +422,9 @@ export default function AdminPortalOrchestrator() {
             selectedYearMonth={selectedYearMonth}
             onChangeYearMonth={setSelectedYearMonth}
             onOpenQuickScheduleModal={(date) => {
-              if (date) setQuickModalDate(date);
+              if (date) {
+                setQuickModalDate(date);
+              }
               setIsQuickModalOpen(true);
             }}
             onOpenEditScaleModal={setEditingEvent}
@@ -328,7 +455,7 @@ export default function AdminPortalOrchestrator() {
             currentUser={currentUser}
             allUsers={users}
             onAccountUpdated={(updatedUsers, updatedUser) => {
-              setUsers(updatedUsers);
+              setDataset((previous) => ({ ...previous, users: updatedUsers }));
               setCurrentUser(updatedUser);
             }}
           />
@@ -344,35 +471,39 @@ export default function AdminPortalOrchestrator() {
             backupLogs={backupLogs}
             emergencyState={emergencyState}
             onDatasetRestoredOrReset={(payload) => {
-              setUsers(payload.users);
-              setEvents(payload.events);
-              setClients(payload.clients);
-              setStaff(payload.staff);
-              if (payload.backupLogs) setBackupLogs(payload.backupLogs);
+              setDataset((previous) => ({
+                users: payload.users,
+                events: payload.events,
+                clients: payload.clients,
+                staff: payload.staff,
+                backupLogs: payload.backupLogs ?? previous.backupLogs,
+              }));
             }}
-            onBackupLogsUpdated={setBackupLogs}
+            onBackupLogsUpdated={handleBackupLogsUpdated}
             onEmergencyStateUpdated={(nextState, updatedUsers) => {
               setEmergencyState(nextState);
-              setUsers(updatedUsers);
+              setDataset((previous) => ({ ...previous, users: updatedUsers }));
             }}
           />
         )}
       </main>
 
       <QuickEventScheduleModal
+        key={isQuickModalOpen ? `quick-${quickModalDate}` : "quick-closed"}
         isOpen={isQuickModalOpen}
         initialDate={quickModalDate}
         currentAdminName={currentUser.name}
-        clientsList={users.filter((u) => u.role === "CLIENTE")}
-        activeStaffList={staff.filter((s) => s.status === "ATIVO")}
+        clientsList={users.filter((user) => user.role === "CLIENTE")}
+        activeStaffList={staff.filter((member) => member.status === "ATIVO")}
         onClose={() => setIsQuickModalOpen(false)}
         onCreateEvent={handleCreateQuickEvent}
       />
 
       <EventScaleEditModal
+        key={editingEvent ? `edit-${editingEvent.id}` : "edit-closed"}
         isOpen={Boolean(editingEvent)}
         eventRecord={editingEvent}
-        activeStaffList={staff.filter((s) => s.status === "ATIVO")}
+        activeStaffList={staff.filter((member) => member.status === "ATIVO")}
         onClose={() => setEditingEvent(null)}
         onSaveEvent={handleSaveEditedEvent}
       />

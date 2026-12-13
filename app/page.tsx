@@ -1,13 +1,12 @@
-// app/page.tsx
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiHealthMonitorModal } from "../components/modals/ApiHealthMonitorModal";
+import { EventRecord } from "../models/event.model";
 import {
   ApiHealthStatus,
   EmergencyMaintenanceState,
 } from "../models/governance.model";
-import { EventRecord } from "../models/event.model";
 import { UserAccount } from "../models/user.model";
 import { getEmergencyMaintenanceState } from "../repositories/governance.repository";
 import { fetchAllFromSupabase } from "../repositories/user.repository";
@@ -17,6 +16,7 @@ import { ForgotPasswordTab } from "../tabs/auth/ForgotPasswordTab";
 import { LoginTab } from "../tabs/auth/LoginTab";
 import { PublicPreScheduleTab } from "../tabs/auth/PublicPreScheduleTab";
 import { ResetPasswordFromLinkTab } from "../tabs/auth/ResetPasswordFromLinkTab";
+import { parsePasswordResetQueryParams } from "../utils/passwordResetQuery";
 
 type PublicPortalTabId =
   | "LOGIN"
@@ -25,66 +25,109 @@ type PublicPortalTabId =
   | "TROCAR_SENHA_LINK"
   | "AGENDE_EVENTO";
 
+const DEFAULT_MONITORED_API_COUNT = 4;
+
+const INITIAL_EMERGENCY_STATE: EmergencyMaintenanceState = {
+  active: false,
+  lockedUserIds: [],
+};
+
+function logPublicPortalError(operation: string, error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "PublicAuthPortalOrchestrator",
+      operation,
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
 export default function PublicAuthPortalOrchestrator() {
   const [activeTab, setActiveTab] = useState<PublicPortalTabId>("LOGIN");
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [emergencyState, setEmergencyState] =
-    useState<EmergencyMaintenanceState>({
-      active: false,
-      lockedUserIds: [],
-    });
+    useState<EmergencyMaintenanceState>(INITIAL_EMERGENCY_STATE);
 
   const [firstAccessUser, setFirstAccessUser] = useState<UserAccount | null>(
-    null
+    null,
   );
   const [resetEmailParam, setResetEmailParam] = useState("");
   const [resetTokenParam, setResetTokenParam] = useState("");
 
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
-  const [isCheckingApis, setIsCheckingApis] = useState(false);
+  const [isCheckingApis, setIsCheckingApis] = useState(true);
   const [apiStatuses, setApiStatuses] = useState<ApiHealthStatus[]>([]);
-
-  const loadInitialData = useCallback(async () => {
-    const dataset = await fetchAllFromSupabase();
-    setUsers(dataset.users);
-    setEvents(dataset.events);
-    setEmergencyState(getEmergencyMaintenanceState());
-
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const token = params.get("resetToken");
-      const email = params.get("email");
-      if (token && email) {
-        setResetTokenParam(token);
-        setResetEmailParam(email);
-        setActiveTab("TROCAR_SENHA_LINK");
-      }
-    }
-  }, []);
 
   const refreshApisHealth = useCallback(async () => {
     setIsCheckingApis(true);
     try {
       const results = await checkAllApisHealth();
       setApiStatuses(results);
+    } catch (error) {
+      logPublicPortalError("refreshApisHealth", error);
     } finally {
       setIsCheckingApis(false);
     }
   }, []);
 
   useEffect(() => {
-    loadInitialData();
-    refreshApisHealth();
-  }, [loadInitialData, refreshApisHealth]);
+    let isMounted = true;
+
+    async function hydratePublicPortal() {
+      const [datasetResult, healthResult] = await Promise.allSettled([
+        fetchAllFromSupabase(),
+        checkAllApisHealth(),
+      ]);
+
+      if (!isMounted) {
+        return;
+      }
+
+      if (datasetResult.status === "fulfilled") {
+        setUsers(datasetResult.value.users);
+        setEvents(datasetResult.value.events);
+      } else {
+        logPublicPortalError("fetchInitialDataset", datasetResult.reason);
+      }
+
+      if (healthResult.status === "fulfilled") {
+        setApiStatuses(healthResult.value);
+      } else {
+        logPublicPortalError("checkInitialApisHealth", healthResult.reason);
+      }
+
+      setEmergencyState(getEmergencyMaintenanceState());
+      setIsCheckingApis(false);
+
+      const resetParams = parsePasswordResetQueryParams(window.location.search);
+      if (resetParams) {
+        setResetTokenParam(resetParams.token);
+        setResetEmailParam(resetParams.email);
+        setActiveTab("TROCAR_SENHA_LINK");
+      }
+    }
+
+    void hydratePublicPortal();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleOpenApiMonitor = () => {
+    void refreshApisHealth();
+    setIsApiModalOpen(true);
+  };
 
   const onlineApiCount = apiStatuses.filter(
-    (api) => api.status === "ONLINE"
+    (api) => api.status === "ONLINE",
   ).length;
 
   return (
     <div className="min-h-screen bg-[#0A0E17] text-slate-100 flex flex-col">
-      {/* Modular Public Header Container (Cards #1, #29, #43, #50) */}
       <header className="bg-[#111726]/95 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -103,20 +146,17 @@ export default function PublicAuthPortalOrchestrator() {
 
           <button
             type="button"
-            onClick={() => {
-              refreshApisHealth();
-              setIsApiModalOpen(true);
-            }}
+            onClick={handleOpenApiMonitor}
             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 flex items-center gap-2"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             <span>
-              Status APIs ({onlineApiCount}/{apiStatuses.length || 4} Online)
+              Status APIs ({onlineApiCount}/
+              {apiStatuses.length || DEFAULT_MONITORED_API_COUNT} Online)
             </span>
           </button>
         </div>
 
-        {/* Navigation Bar with "Agende seu evento" separated on the left (Card #29) */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-3 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
