@@ -1,9 +1,13 @@
-// components/modals/EventScaleEditModal.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { EventRecord, EventStatus } from "../../models/event.model";
 import { StaffMember } from "../../models/staff.model";
+import {
+  buildPersistedSupportTeam,
+  extractAssignedStaff,
+  toggleRosterMember,
+} from "../../utils/eventRoster";
 import { isStaffMemberInList } from "../../utils/stringFormatters";
 
 export interface EventScaleEditModalProps {
@@ -14,62 +18,56 @@ export interface EventScaleEditModalProps {
   onSaveEvent: (updatedEvent: EventRecord) => Promise<void>;
 }
 
-/**
- * Modal for editing event details and assigning staff members.
- * Per Card #38, ADM assigns staff to the roster (`supportTeam`), while presence confirmation
- * (`confirmedStaff`) is displayed as read-only and controlled exclusively by each staff member.
- */
-export function EventScaleEditModal({
-  isOpen,
+interface EventScaleEditModalFormProps {
+  eventRecord: EventRecord;
+  activeStaffList: StaffMember[];
+  onClose: () => void;
+  onSaveEvent: (updatedEvent: EventRecord) => Promise<void>;
+}
+
+function logScaleEditError(eventId: string, error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "EventScaleEditModal",
+      operation: "handleSubmit",
+      eventId,
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
+function EventScaleEditModalForm({
   eventRecord,
   activeStaffList,
   onClose,
   onSaveEvent,
-}: EventScaleEditModalProps) {
-  const [title, setTitle] = useState("");
-  const [eventType, setEventType] = useState("");
-  const [honoreeName, setHonoreeName] = useState("");
-  const [clientName, setClientName] = useState("");
-  const [clientEmail, setClientEmail] = useState("");
-  const [eventDate, setEventDate] = useState("");
-  const [startTime, setStartTime] = useState("");
-  const [endTime, setEndTime] = useState("");
-  const [status, setStatus] = useState<EventStatus>("PENDENTE");
-  const [supportTeam, setSupportTeam] = useState<string[]>([]);
+}: EventScaleEditModalFormProps) {
+  const [title, setTitle] = useState(eventRecord.title);
+  const [eventType, setEventType] = useState(eventRecord.eventType);
+  const [honoreeName, setHonoreeName] = useState(eventRecord.honoreeName);
+  const [clientName, setClientName] = useState(eventRecord.clientName);
+  const [clientEmail, setClientEmail] = useState(eventRecord.clientEmail ?? "");
+  const [eventDate, setEventDate] = useState(eventRecord.eventDate);
+  const [startTime, setStartTime] = useState(eventRecord.startTime);
+  const [endTime, setEndTime] = useState(eventRecord.endTime);
+  const [status, setStatus] = useState<EventStatus>(eventRecord.status);
+  const [supportTeam, setSupportTeam] = useState<string[]>(() =>
+    extractAssignedStaff(eventRecord.supportTeam),
+  );
   const [isSaving, setIsSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (eventRecord) {
-      setTitle(eventRecord.title);
-      setEventType(eventRecord.eventType);
-      setHonoreeName(eventRecord.honoreeName);
-      setClientName(eventRecord.clientName);
-      setClientEmail(eventRecord.clientEmail || "");
-      setEventDate(eventRecord.eventDate);
-      setStartTime(eventRecord.startTime);
-      setEndTime(eventRecord.endTime);
-      setStatus(eventRecord.status);
-      setSupportTeam(
-        (eventRecord.supportTeam || []).filter(
-          (name) => name !== "A definir pelo ADM"
-        )
-      );
-    }
-  }, [eventRecord]);
-
-  if (!isOpen || !eventRecord) return null;
-
-  const toggleStaffAssignment = (memberName: string) => {
-    setSupportTeam((prev) =>
-      prev.includes(memberName)
-        ? prev.filter((item) => item !== memberName)
-        : [...prev, memberName]
-    );
+  const handleToggleStaffAssignment = (memberName: string) => {
+    setSupportTeam((previous) => toggleRosterMember(previous, memberName));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     setIsSaving(true);
+    setSubmitError(null);
+
     try {
       await onSaveEvent({
         ...eventRecord,
@@ -82,10 +80,14 @@ export function EventScaleEditModal({
         startTime,
         endTime,
         status,
-        supportTeam:
-          supportTeam.length > 0 ? supportTeam : ["A definir pelo ADM"],
+        supportTeam: buildPersistedSupportTeam(supportTeam),
       });
       onClose();
+    } catch (error) {
+      logScaleEditError(eventRecord.id, error);
+      setSubmitError(
+        "Não foi possível salvar as alterações do evento. Tente novamente.",
+      );
     } finally {
       setIsSaving(false);
     }
@@ -105,7 +107,7 @@ export function EventScaleEditModal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <span className="text-[11px] font-black uppercase tracking-wider text-amber-400">
-              Edição Completa & Escala Operacional (Cards #7, #12, #38)
+              Edição Completa & Escala Operacional
             </span>
             <h2
               id="edit-scale-modal-title"
@@ -116,12 +118,22 @@ export function EventScaleEditModal({
           </div>
           <button
             type="button"
+            aria-label="Fechar modal de edição"
             onClick={onClose}
             className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold border border-slate-700"
           >
             ✕
           </button>
         </div>
+
+        {submitError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs font-semibold text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -132,7 +144,7 @@ export function EventScaleEditModal({
               type="text"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(event) => setTitle(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -145,7 +157,7 @@ export function EventScaleEditModal({
               type="text"
               required
               value={eventType}
-              onChange={(e) => setEventType(e.target.value)}
+              onChange={(event) => setEventType(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -158,7 +170,7 @@ export function EventScaleEditModal({
               type="text"
               required
               value={honoreeName}
-              onChange={(e) => setHonoreeName(e.target.value)}
+              onChange={(event) => setHonoreeName(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -169,7 +181,7 @@ export function EventScaleEditModal({
             </label>
             <select
               value={status}
-              onChange={(e) => setStatus(e.target.value as EventStatus)}
+              onChange={(event) => setStatus(event.target.value as EventStatus)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             >
               <option value="CONFIRMADO">CONFIRMADO</option>
@@ -186,7 +198,7 @@ export function EventScaleEditModal({
               type="text"
               required
               value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
+              onChange={(event) => setClientName(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -198,7 +210,7 @@ export function EventScaleEditModal({
             <input
               type="email"
               value={clientEmail}
-              onChange={(e) => setClientEmail(e.target.value)}
+              onChange={(event) => setClientEmail(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -211,7 +223,7 @@ export function EventScaleEditModal({
               type="date"
               required
               value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
+              onChange={(event) => setEventDate(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -225,7 +237,7 @@ export function EventScaleEditModal({
                 type="time"
                 required
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(event) => setStartTime(event.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
               />
             </div>
@@ -237,21 +249,21 @@ export function EventScaleEditModal({
                 type="time"
                 required
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
+                onChange={(event) => setEndTime(event.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
               />
             </div>
           </div>
         </div>
 
-        {/* Staff Assignment Roster with Read-Only Presence Status (Card #38) */}
+        {/* Presence confirmation is read-only here because only each assigned staff member can confirm attendance */}
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-300">
               Profissionais Escalados ({supportTeam.length})
             </span>
             <span className="text-[11px] text-slate-400">
-              A confirmação de presença é exclusiva da sessão de cada colaborador (Card #38)
+              A confirmação de presença é exclusiva da sessão de cada colaborador
             </span>
           </div>
 
@@ -260,7 +272,7 @@ export function EventScaleEditModal({
               const isAssigned = supportTeam.includes(member.name);
               const hasConfirmedPresence = isStaffMemberInList(
                 member.name,
-                eventRecord.confirmedStaff
+                eventRecord.confirmedStaff,
               );
 
               return (
@@ -292,7 +304,7 @@ export function EventScaleEditModal({
 
                   <button
                     type="button"
-                    onClick={() => toggleStaffAssignment(member.name)}
+                    onClick={() => handleToggleStaffAssignment(member.name)}
                     className={`min-h-[38px] px-3 py-1 rounded-lg text-[11px] font-black shrink-0 ${
                       isAssigned
                         ? "bg-amber-500 text-slate-950"
@@ -325,5 +337,27 @@ export function EventScaleEditModal({
         </div>
       </form>
     </div>
+  );
+}
+
+export function EventScaleEditModal({
+  isOpen,
+  eventRecord,
+  activeStaffList,
+  onClose,
+  onSaveEvent,
+}: EventScaleEditModalProps) {
+  if (!isOpen || !eventRecord) {
+    return null;
+  }
+
+  return (
+    <EventScaleEditModalForm
+      key={eventRecord.id}
+      eventRecord={eventRecord}
+      activeStaffList={activeStaffList}
+      onClose={onClose}
+      onSaveEvent={onSaveEvent}
+    />
   );
 }

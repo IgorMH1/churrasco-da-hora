@@ -1,7 +1,7 @@
-// tabs/auth/FirstAccessPasswordTab.tsx
 "use client";
 
-import React, { useState } from "react";
+import { type FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { FeedbackBanner } from "../../components/shared/FeedbackBanner";
 import {
   evaluatePasswordRbacCriteria,
@@ -14,6 +14,7 @@ import {
 } from "../../repositories/user.repository";
 import { markIsoPasswordChanged } from "../../services/auth.service";
 import { getCorporateIdentityInfo } from "../../services/corporateIdentity.service";
+import { resolvePortalRouteForRole } from "../../utils/portalRouting";
 
 export interface FirstAccessPasswordTabProps {
   pendingUser: UserAccount;
@@ -22,15 +23,25 @@ export interface FirstAccessPasswordTabProps {
   onCancelFirstAccess: () => void;
 }
 
-/**
- * Mandatory first-login password update screen for all RBAC profiles (Card #42).
- */
+function logFirstAccessError(error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "FirstAccessPasswordTab",
+      operation: "handleCompleteFirstAccess",
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
 export function FirstAccessPasswordTab({
   pendingUser,
   allUsers,
   onUsersUpdated,
   onCancelFirstAccess,
 }: FirstAccessPasswordTabProps) {
+  const router = useRouter();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -38,14 +49,16 @@ export function FirstAccessPasswordTab({
 
   const corporateInfo = getCorporateIdentityInfo(pendingUser);
 
-  const handleCompleteFirstAccess = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCompleteFirstAccess = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
     setErrorMessage("");
 
     const evaluation = evaluatePasswordRbacCriteria(newPassword);
     if (!evaluation.isAllValid) {
       setErrorMessage(
-        "A nova senha deve cumprir todos os 4 critérios de segurança RBAC."
+        "A nova senha deve cumprir todos os 4 critérios de segurança RBAC.",
       );
       return;
     }
@@ -57,7 +70,7 @@ export function FirstAccessPasswordTab({
 
     if (newPassword === pendingUser.password) {
       setErrorMessage(
-        "Por segurança, a nova senha deve ser diferente da senha provisória inicial."
+        "Por segurança, a nova senha deve ser diferente da senha provisória inicial.",
       );
       return;
     }
@@ -72,26 +85,26 @@ export function FirstAccessPasswordTab({
         status: "ATIVO",
       };
 
-      const updatedUsers = allUsers.map((u) =>
-        u.id === pendingUser.id ? updatedUser : u
+      const updatedUsers = allUsers.map((user) =>
+        user.id === pendingUser.id ? updatedUser : user,
       );
 
-      await syncAllTablesFromUsersList(updatedUsers);
+      const syncResult = await syncAllTablesFromUsersList(updatedUsers);
+      if (!syncResult.results.users.ok) {
+        setErrorMessage(
+          "Não foi possível salvar sua nova senha no servidor. Tente novamente.",
+        );
+        return;
+      }
+
       onUsersUpdated(updatedUsers);
       setCurrentUserSession(updatedUser);
-
-      if (
-        updatedUser.role === "ADM" ||
-        updatedUser.role === "EQUIPE_INTERNA"
-      ) {
-        window.location.assign("/admin");
-        return;
-      }
-      if (updatedUser.role === "EQUIPE_EXTERNA") {
-        window.location.assign("/equipe");
-        return;
-      }
-      window.location.assign("/cliente");
+      router.push(resolvePortalRouteForRole(updatedUser.role));
+    } catch (error) {
+      logFirstAccessError(error);
+      setErrorMessage(
+        "Ocorreu uma falha inesperada ao ativar sua credencial. Tente novamente.",
+      );
     } finally {
       setIsSaving(false);
     }
@@ -130,7 +143,7 @@ export function FirstAccessPasswordTab({
             type="password"
             required
             value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
+            onChange={(event) => setNewPassword(event.target.value)}
             placeholder="Digite sua nova senha"
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           />
@@ -145,7 +158,7 @@ export function FirstAccessPasswordTab({
             type="password"
             required
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={(event) => setConfirmPassword(event.target.value)}
             placeholder="Repita a nova senha"
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           />

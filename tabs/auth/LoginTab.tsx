@@ -1,7 +1,7 @@
-// tabs/auth/LoginTab.tsx
 "use client";
 
-import React, { useState } from "react";
+import { type FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { FeedbackBanner } from "../../components/shared/FeedbackBanner";
 import { RBAC_SECURITY_LIMITS } from "../../config/constants";
 import { EmergencyMaintenanceState } from "../../models/governance.model";
@@ -11,6 +11,7 @@ import {
   setCurrentUserSession,
 } from "../../repositories/user.repository";
 import { isFirstLoginPasswordChangeRequired } from "../../services/auth.service";
+import { resolvePortalRouteForRole } from "../../utils/portalRouting";
 
 export interface LoginTabProps {
   allUsers: UserAccount[];
@@ -20,10 +21,18 @@ export interface LoginTabProps {
   onNavigateForgotPassword: () => void;
 }
 
-/**
- * Pure UI tab for RBAC authentication, enforcing 5-attempt lockout (Card #46),
- * emergency maintenance lockout (Card #45), and first-login interception (Card #42).
- */
+function logLoginTabError(operation: string, error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "LoginTab",
+      operation,
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
 export function LoginTab({
   allUsers,
   emergencyState,
@@ -31,6 +40,7 @@ export function LoginTab({
   onRequireFirstLoginReset,
   onNavigateForgotPassword,
 }: LoginTabProps) {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [failedAttemptsByEmail, setFailedAttemptsByEmail] = useState<
@@ -41,88 +51,93 @@ export function LoginTab({
 
   const routeAuthenticatedUser = (user: UserAccount) => {
     setCurrentUserSession(user);
-    if (user.role === "ADM" || user.role === "EQUIPE_INTERNA") {
-      window.location.assign("/admin");
-      return;
-    }
-    if (user.role === "EQUIPE_EXTERNA") {
-      window.location.assign("/equipe");
-      return;
-    }
-    window.location.assign("/cliente");
+    router.push(resolvePortalRouteForRole(user.role));
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleFailedPasswordAttempt = async (
+    normalizedEmail: string,
+    matchedUser: UserAccount,
+  ) => {
+    const currentFailures = (failedAttemptsByEmail[normalizedEmail] || 0) + 1;
+    setFailedAttemptsByEmail((previous) => ({
+      ...previous,
+      [normalizedEmail]: currentFailures,
+    }));
+
+    const shouldLockAccount =
+      currentFailures >= RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS &&
+      matchedUser.role !== "ADM";
+
+    if (shouldLockAccount) {
+      setIsSubmitting(true);
+      try {
+        const updatedList = await lockUserAccountByEmailInSupabase(
+          normalizedEmail,
+          allUsers,
+        );
+        onUsersUpdated(updatedList);
+        setErrorMessage(
+          `🔒 Limite de ${RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS} tentativas excedido! Sua conta foi marcada como BLOQUEADA.`,
+        );
+      } catch (error) {
+        logLoginTabError("lockUserAccountByEmailInSupabase", error);
+        setErrorMessage(
+          "Limite de tentativas excedido, mas não foi possível registrar o bloqueio no servidor. Tente novamente.",
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    const remainingAttempts = Math.max(
+      0,
+      RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS - currentFailures,
+    );
+    setErrorMessage(
+      `Senha incorreta. Tentativa ${currentFailures}/${RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS} (${remainingAttempts} restante(s) antes do bloqueio).`,
+    );
+  };
+
+  const handleLoginSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     setErrorMessage("");
 
     const normalizedEmail = email.trim().toLowerCase();
     const matchedUser = allUsers.find(
-      (u) => u.email.trim().toLowerCase() === normalizedEmail
+      (user) => user.email.trim().toLowerCase() === normalizedEmail,
     );
 
     if (!matchedUser) {
       setErrorMessage(
-        "Conta não encontrada no banco de dados. Solicite seu cadastro ao Administrador."
+        "Conta não encontrada no banco de dados. Solicite seu cadastro ao Administrador.",
       );
       return;
     }
 
     if (emergencyState.active && matchedUser.role !== "ADM") {
       setErrorMessage(
-        "🚨 Sistema em Modo de Emergência / Manutenção. O acesso está temporariamente restrito ao Administrador."
+        "🚨 Sistema em Modo de Emergência / Manutenção. O acesso está temporariamente restrito ao Administrador.",
       );
       return;
     }
 
     if (matchedUser.status === "BLOQUEADO") {
       setErrorMessage(
-        "🔒 Esta conta está BLOQUEADA por segurança ou manutenção. Solicite o desbloqueio ao Administrador ou redefina sua senha por e-mail."
+        "🔒 Esta conta está BLOQUEADA por segurança ou manutenção. Solicite o desbloqueio ao Administrador ou redefina sua senha por e-mail.",
       );
       return;
     }
 
     if (matchedUser.status === "INATIVO") {
       setErrorMessage(
-        "Esta conta está INATIVA. Entre em contato com a administração."
+        "Esta conta está INATIVA. Entre em contato com a administração.",
       );
       return;
     }
 
     if (matchedUser.password !== password) {
-      const currentFailures = (failedAttemptsByEmail[normalizedEmail] || 0) + 1;
-      setFailedAttemptsByEmail((prev) => ({
-        ...prev,
-        [normalizedEmail]: currentFailures,
-      }));
-
-      if (
-        currentFailures >= RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS &&
-        matchedUser.role !== "ADM"
-      ) {
-        setIsSubmitting(true);
-        try {
-          const updatedList = await lockUserAccountByEmailInSupabase(
-            normalizedEmail,
-            allUsers
-          );
-          onUsersUpdated(updatedList);
-          setErrorMessage(
-            `🔒 Limite de ${RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS} tentativas excedido! Sua conta foi marcada como BLOQUEADA no Supabase.`
-          );
-        } finally {
-          setIsSubmitting(false);
-        }
-        return;
-      }
-
-      const remainingAttempts = Math.max(
-        0,
-        RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS - currentFailures
-      );
-      setErrorMessage(
-        `Senha incorreta. Tentativa ${currentFailures}/${RBAC_SECURITY_LIMITS.MAX_LOGIN_ATTEMPTS} (${remainingAttempts} restante(s) antes do bloqueio).`
-      );
+      await handleFailedPasswordAttempt(normalizedEmail, matchedUser);
       return;
     }
 
@@ -179,7 +194,7 @@ export function LoginTab({
             autoComplete="email"
             placeholder="seu.email@dominio.com"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(event) => setEmail(event.target.value)}
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           />
         </div>
@@ -207,7 +222,7 @@ export function LoginTab({
             autoComplete="current-password"
             placeholder="••••••••"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(event) => setPassword(event.target.value)}
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           />
         </div>

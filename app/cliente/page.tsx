@@ -1,7 +1,6 @@
-// app/cliente/page.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { type SetStateAction, useCallback, useState } from "react";
 import { AuthGuardLoader } from "../../components/layout/AuthGuardLoader";
 import {
   PortalHeader,
@@ -9,11 +8,18 @@ import {
 } from "../../components/layout/PortalHeader";
 import { usePortalAuthGuard } from "../../hooks/usePortalAuthGuard";
 import { EventRecord } from "../../models/event.model";
-import { UserAccount } from "../../models/user.model";
+import { UserAccount, UserRole } from "../../models/user.model";
 import { ClientEventsTab } from "../../tabs/client/ClientEventsTab";
 import { ClientMyAccountTab } from "../../tabs/client/ClientMyAccountTab";
 
 type ClientTabId = "EVENTOS" | "MINHA_CONTA";
+
+const CLIENT_ALLOWED_ROLES: readonly UserRole[] = ["CLIENTE", "ADM"];
+
+const CLIENT_PORTAL_TABS: PortalNavigationTab[] = [
+  { id: "EVENTOS", label: "📅 Meus Eventos & Reservas" },
+  { id: "MINHA_CONTA", label: "👤 Minha Conta" },
+];
 
 export default function ClientPortalOrchestrator() {
   const {
@@ -21,28 +27,38 @@ export default function ClientPortalOrchestrator() {
     currentUser,
     dataset,
     setCurrentUser,
+    setDataset,
     handleLogout,
   } = usePortalAuthGuard({
-    allowedRoles: ["CLIENTE", "ADM"],
+    allowedRoles: CLIENT_ALLOWED_ROLES,
   });
 
   const [activeTab, setActiveTab] = useState<ClientTabId>("EVENTOS");
-  const [users, setUsers] = useState<UserAccount[]>([]);
-  const [events, setEvents] = useState<EventRecord[]>([]);
 
-  useEffect(() => {
-    setUsers(dataset.users);
-    setEvents(dataset.events);
-  }, [dataset]);
+  const handleEventsUpdated = useCallback(
+    (nextEvents: SetStateAction<EventRecord[]>) => {
+      setDataset((previous) => ({
+        ...previous,
+        events:
+          typeof nextEvents === "function"
+            ? nextEvents(previous.events)
+            : nextEvents,
+      }));
+    },
+    [setDataset],
+  );
+
+  const handleAccountUpdated = useCallback(
+    (updatedUsers: UserAccount[], updatedUser: UserAccount) => {
+      setDataset((previous) => ({ ...previous, users: updatedUsers }));
+      setCurrentUser(updatedUser);
+    },
+    [setDataset, setCurrentUser],
+  );
 
   if (isCheckingAuth || !currentUser) {
     return <AuthGuardLoader portalName="Portal do Cliente" />;
   }
-
-  const tabs: PortalNavigationTab[] = [
-    { id: "EVENTOS", label: "📅 Meus Eventos & Reservas" },
-    { id: "MINHA_CONTA", label: "👤 Minha Conta" },
-  ];
 
   return (
     <div className="min-h-screen bg-[#0A0E17] text-slate-100 flex flex-col">
@@ -50,7 +66,7 @@ export default function ClientPortalOrchestrator() {
         portalTitle="Portal do Cliente · Churrasco dos Da Hora"
         portalSubtitle="Acompanhamento de reservas, solicitações e credencial corporativa"
         currentUser={currentUser}
-        tabs={tabs}
+        tabs={CLIENT_PORTAL_TABS}
         activeTabId={activeTab}
         onSelectTab={(id) => setActiveTab(id as ClientTabId)}
         onLogout={handleLogout}
@@ -60,19 +76,16 @@ export default function ClientPortalOrchestrator() {
         {activeTab === "EVENTOS" && (
           <ClientEventsTab
             currentUser={currentUser}
-            allEvents={events}
-            onEventsUpdated={setEvents}
+            allEvents={dataset.events}
+            onEventsUpdated={handleEventsUpdated}
           />
         )}
 
         {activeTab === "MINHA_CONTA" && (
           <ClientMyAccountTab
             currentUser={currentUser}
-            allUsers={users}
-            onAccountUpdated={(updatedUsers, updatedUser) => {
-              setUsers(updatedUsers);
-              setCurrentUser(updatedUser);
-            }}
+            allUsers={dataset.users}
+            onAccountUpdated={handleAccountUpdated}
           />
         )}
       </main>

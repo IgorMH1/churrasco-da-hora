@@ -1,12 +1,15 @@
-// components/modals/QuickEventScheduleModal.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { SCHEDULE_RULES } from "../../config/constants";
 import { CreateEventDto, EventStatus } from "../../models/event.model";
 import { StaffMember } from "../../models/staff.model";
 import { UserAccount } from "../../models/user.model";
 import { calculateCleanupEndTime } from "../../utils/dateFormatters";
+import {
+  buildPersistedSupportTeam,
+  toggleRosterMember,
+} from "../../utils/eventRoster";
 import { formatGuestCountLabel } from "../../utils/stringFormatters";
 
 export interface QuickEventScheduleModalProps {
@@ -19,67 +22,82 @@ export interface QuickEventScheduleModalProps {
   onCreateEvent: (dto: CreateEventDto) => Promise<void>;
 }
 
-/**
- * Modal for "+ Novo agendamento rápido" triggered by the top button or calendar double-click (Cards #13, #21, #24, #25).
- */
-export function QuickEventScheduleModal({
-  isOpen,
+type QuickEventScheduleModalFormProps = Omit<
+  QuickEventScheduleModalProps,
+  "isOpen"
+>;
+
+const DEFAULT_EVENT_TYPE = "Churrasco Familiar";
+const FALLBACK_EVENT_TYPE = "Evento";
+const DEFAULT_GUEST_COUNT_LABEL = "40 pessoas";
+const DEFAULT_EVENT_DATE = "2026-11-20";
+
+function logQuickScheduleError(error: unknown): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      scope: "QuickEventScheduleModal",
+      operation: "handleSubmit",
+      error: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
+function QuickEventScheduleModalForm({
   initialDate,
   currentAdminName,
   clientsList,
   activeStaffList,
   onClose,
   onCreateEvent,
-}: QuickEventScheduleModalProps) {
+}: QuickEventScheduleModalFormProps) {
   const [title, setTitle] = useState("");
-  const [eventType, setEventType] = useState("Churrasco Familiar");
-  const [guestCount, setGuestCount] = useState("40 pessoas");
+  const [eventType, setEventType] = useState(DEFAULT_EVENT_TYPE);
+  const [guestCount, setGuestCount] = useState(DEFAULT_GUEST_COUNT_LABEL);
   const [clientName, setClientName] = useState("");
   const [clientEmail, setClientEmail] = useState("");
-  const [eventDate, setEventDate] = useState(initialDate || "2026-11-20");
+  const [eventDate, setEventDate] = useState(initialDate || DEFAULT_EVENT_DATE);
   const [startTime, setStartTime] = useState<string>(
-    SCHEDULE_RULES.DEFAULT_START_TIME
+    SCHEDULE_RULES.DEFAULT_START_TIME,
   );
-  const [endTime, setEndTime] = useState<string>(SCHEDULE_RULES.DEFAULT_END_TIME);
+  const [endTime, setEndTime] = useState<string>(
+    SCHEDULE_RULES.DEFAULT_END_TIME,
+  );
   const [status, setStatus] = useState<EventStatus>("CONFIRMADO");
   const [selectedStaff, setSelectedStaff] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (initialDate) {
-      setEventDate(initialDate);
-    }
-  }, [initialDate]);
-
-  if (!isOpen) return null;
-
-  const toggleStaffMember = (staffName: string) => {
-    setSelectedStaff((prev) =>
-      prev.includes(staffName)
-        ? prev.filter((name) => name !== staffName)
-        : [...prev, staffName]
-    );
+  const handleToggleStaffMember = (staffName: string) => {
+    setSelectedStaff((previous) => toggleRosterMember(previous, staffName));
   };
 
   const handleSelectExistingClient = (selectedClientEmail: string) => {
     setClientEmail(selectedClientEmail);
-    const matched = clientsList.find(
-      (c) => c.email.toLowerCase() === selectedClientEmail.toLowerCase()
+    const matchedClient = clientsList.find(
+      (client) =>
+        client.email.toLowerCase() === selectedClientEmail.toLowerCase(),
     );
-    if (matched) {
-      setClientName(matched.name);
+
+    if (matchedClient) {
+      setClientName(matchedClient.name);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !clientName.trim()) return;
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!title.trim() || !clientName.trim()) {
+      return;
+    }
 
     setIsSubmitting(true);
+    setSubmitError(null);
+
     try {
       await onCreateEvent({
         title: title.trim(),
-        eventType: eventType.trim() || "Evento",
+        eventType: eventType.trim() || FALLBACK_EVENT_TYPE,
         guestCount: formatGuestCountLabel(guestCount),
         clientName: clientName.trim(),
         clientEmail: clientEmail.trim() || undefined,
@@ -88,11 +106,14 @@ export function QuickEventScheduleModal({
         startTime,
         endTime,
         status,
-        supportTeam:
-          selectedStaff.length > 0 ? selectedStaff : ["A definir pelo ADM"],
+        supportTeam: buildPersistedSupportTeam(selectedStaff),
       });
-      setTitle("");
       onClose();
+    } catch (error) {
+      logQuickScheduleError(error);
+      setSubmitError(
+        "Não foi possível confirmar o agendamento. Tente novamente.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -123,12 +144,22 @@ export function QuickEventScheduleModal({
           </div>
           <button
             type="button"
+            aria-label="Fechar modal de agendamento rápido"
             onClick={onClose}
             className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold border border-slate-700"
           >
             ✕
           </button>
         </div>
+
+        {submitError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs font-semibold text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -140,35 +171,35 @@ export function QuickEventScheduleModal({
               required
               placeholder="Ex.: Aniversário Família Silva"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(event) => setTitle(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1">
-              Tipo / Descrição Livre (Card #13)
+              Tipo / Descrição Livre
             </label>
             <input
               type="text"
               required
               placeholder="Ex.: Churrasco Corporativo"
               value={eventType}
-              onChange={(e) => setEventType(e.target.value)}
+              onChange={(event) => setEventType(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1">
-              Quantidade de Pessoas (Card #25)
+              Quantidade de Pessoas
             </label>
             <input
               type="text"
               required
               placeholder="Ex.: 50 pessoas"
               value={guestCount}
-              onChange={(e) => setGuestCount(e.target.value)}
+              onChange={(event) => setGuestCount(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -179,10 +210,12 @@ export function QuickEventScheduleModal({
             </label>
             <select
               value={status}
-              onChange={(e) => setStatus(e.target.value as EventStatus)}
+              onChange={(event) => setStatus(event.target.value as EventStatus)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             >
-              <option value="CONFIRMADO">CONFIRMADO (Dispara E-mail + Agenda)</option>
+              <option value="CONFIRMADO">
+                CONFIRMADO (Dispara E-mail + Agenda)
+              </option>
               <option value="PENDENTE">PENDENTE</option>
             </select>
           </div>
@@ -193,13 +226,15 @@ export function QuickEventScheduleModal({
             </label>
             <select
               value={clientEmail}
-              onChange={(e) => handleSelectExistingClient(e.target.value)}
+              onChange={(event) =>
+                handleSelectExistingClient(event.target.value)
+              }
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             >
               <option value="">-- Digitar manualmente --</option>
-              {clientsList.map((c) => (
-                <option key={c.id} value={c.email}>
-                  {c.name} ({c.email})
+              {clientsList.map((client) => (
+                <option key={client.id} value={client.email}>
+                  {client.name} ({client.email})
                 </option>
               ))}
             </select>
@@ -213,20 +248,20 @@ export function QuickEventScheduleModal({
               type="text"
               required
               value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
+              onChange={(event) => setClientName(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
 
           <div className="sm:col-span-2">
             <label className="block text-xs font-bold text-slate-300 mb-1">
-              E-mail do Cliente (para disparo automático de confirmação · Card #39)
+              E-mail do Cliente (para disparo automático de confirmação)
             </label>
             <input
               type="email"
               placeholder="cliente@email.com"
               value={clientEmail}
-              onChange={(e) => setClientEmail(e.target.value)}
+              onChange={(event) => setClientEmail(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -239,7 +274,7 @@ export function QuickEventScheduleModal({
               type="date"
               required
               value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
+              onChange={(event) => setEventDate(event.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
             />
           </div>
@@ -253,7 +288,7 @@ export function QuickEventScheduleModal({
                 type="time"
                 required
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(event) => setStartTime(event.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
               />
             </div>
@@ -265,7 +300,7 @@ export function QuickEventScheduleModal({
                 type="time"
                 required
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
+                onChange={(event) => setEndTime(event.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
               />
             </div>
@@ -283,7 +318,7 @@ export function QuickEventScheduleModal({
                 <button
                   key={member.id}
                   type="button"
-                  onClick={() => toggleStaffMember(member.name)}
+                  onClick={() => handleToggleStaffMember(member.name)}
                   className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
                     isSelected
                       ? "bg-amber-500 text-slate-950 font-black"
@@ -316,5 +351,31 @@ export function QuickEventScheduleModal({
         </div>
       </form>
     </div>
+  );
+}
+
+export function QuickEventScheduleModal({
+  isOpen,
+  initialDate,
+  currentAdminName,
+  clientsList,
+  activeStaffList,
+  onClose,
+  onCreateEvent,
+}: QuickEventScheduleModalProps) {
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <QuickEventScheduleModalForm
+      key={initialDate || DEFAULT_EVENT_DATE}
+      initialDate={initialDate}
+      currentAdminName={currentAdminName}
+      clientsList={clientsList}
+      activeStaffList={activeStaffList}
+      onClose={onClose}
+      onCreateEvent={onCreateEvent}
+    />
   );
 }

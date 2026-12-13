@@ -168,22 +168,25 @@ export default function AdminPortalOrchestrator() {
 
   const isInternalStaff = currentUser.role === "EQUIPE_INTERNA";
 
-  const persistUpdatedEvents = async (
+const persistUpdatedEvents = async (
     updatedEvents: EventRecord[],
     operation: string,
   ): Promise<boolean> => {
-    try {
-      await saveEventsToStorage(updatedEvents);
-      setDataset((previous) => ({ ...previous, events: updatedEvents }));
-      return true;
-    } catch (error) {
-      logPortalError(operation, error);
+    const saveResult = await saveEventsToStorage(updatedEvents);
+    if (!saveResult.ok) {
+      logPortalError(operation, saveResult.error.message);
       setGlobalToast({
         type: "error",
-        message: "Não foi possível salvar a alteração de evento. Tente novamente.",
+        message:
+          saveResult.error.code === "RLS_FORBIDDEN"
+            ? "Sem permissão no banco de dados para alterar eventos."
+            : "Não foi possível salvar a alteração de evento no servidor. Tente novamente.",
       });
       return false;
     }
+
+    setDataset((previous) => ({ ...previous, events: updatedEvents }));
+    return true;
   };
 
   const handleCreateQuickEvent = async (dto: CreateEventDto) => {
